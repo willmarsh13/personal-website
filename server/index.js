@@ -45,6 +45,9 @@ app.get('/metrics', async (req, res) => {
     res.end(await client.register.metrics());
 });
 
+// Public JSON health report (see status.js).
+app.use(require('./status'));
+
 app.get('/assets', (req, res) => {
     res.sendFile(path.resolve(__dirname, '../client/build/index.html'));
 });

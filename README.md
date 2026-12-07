@@ -24,6 +24,12 @@ npm --prefix client start          # UI on :3000, proxies /api to :3002
 | `ADMIN_SESSION_SECRET` | for admin | 32+ random characters for signing admin session cookies. Changing it signs out every session. |
 | `PORT` | no | Default `3001`. |
 
+## Status
+
+`GET /status` returns a JSON health report: overall `status` (`ok`, or `degraded` when the database is unreachable), timestamp, start time, uptime, package version, commit, environment, a database ping, current feature toggles and memory use. It always answers 200 while the process is up, since the site works without the database. The database check is cached for 15 s and the route is limited to 60 requests/min per IP. Nothing secret is included (no hosts, IPs or env values).
+
+`commit` comes from `DD_GIT_COMMIT_SHA`, so it's `null` unless the image is built with `--build-arg DD_GIT_COMMIT_SHA=$(git rev-parse HEAD)`.
+
 ## E-ink display
 
 Server-rendered dashboard (date + weather) for a 400×300 1-bit panel (CrowPanel 4.2" ESP32-S3, SSD1683).
