@@ -22,6 +22,7 @@ npm --prefix client start          # UI on :3000, proxies /api to :3002
 | `GUESTBOOK_DAILY_CAP` | no | Max new entries across all visitors per 24 h (default `100`). |
 | `ADMIN_PASSWORD_HASH` | for admin | Output of `npm --prefix server run hash-password`. Without it (and the secret below) the admin API answers 404. |
 | `ADMIN_SESSION_SECRET` | for admin | 32+ random characters for signing admin session cookies. Changing it signs out every session. |
+| `METRICS_TOKEN` | for metrics | Bearer token for `/metrics` (Prometheus). Without it `/metrics` answers 404. Generate with `npm --prefix server run gen-secret`. |
 | `PORT` | no | Default `3001`. |
 
 ## Status

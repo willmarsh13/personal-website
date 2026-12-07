@@ -1,6 +1,7 @@
 require('./loadEnv');
 const express = require('express');
 const path = require('path');
+const crypto = require('crypto');
 const client = require('prom-client');
 
 const app = express();
@@ -40,8 +41,23 @@ app.use((req, res, next) => {
     next();
 });
 
-app.get('/metrics', async (req, res) => {
-    res.set('Content-Type', client.register.contentType);
+// Prometheus metrics are private: they need `Authorization: Bearer $METRICS_TOKEN`.
+// With no METRICS_TOKEN set, /metrics answers 404 to everyone.
+function requireMetricsToken(req, res, next) {
+    const expected = process.env.METRICS_TOKEN;
+    const header = req.get('authorization') || '';
+    const given = header.startsWith('Bearer ') ? header.slice(7) : '';
+    const a = crypto.createHash('sha256').update(given).digest();
+    const b = crypto.createHash('sha256').update(expected || '').digest();
+    if (!expected || !crypto.timingSafeEqual(a, b)) {
+        res.set('Cache-Control', 'no-store');
+        return res.status(404).send('Not found');
+    }
+    next();
+}
+
+app.get('/metrics', requireMetricsToken, async (req, res) => {
+    res.set({'Content-Type': client.register.contentType, 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex'});
     res.end(await client.register.metrics());
 });
 
