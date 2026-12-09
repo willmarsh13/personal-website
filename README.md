@@ -25,6 +25,12 @@ npm --prefix client start          # UI on :3000, proxies /api to :3002
 | `METRICS_TOKEN` | for metrics | Bearer token for `/metrics` (Prometheus). Without it `/metrics` answers 404. Generate with `npm --prefix server run gen-secret`. |
 | `PORT` | no | Default `3001`. |
 
+## Deploying
+
+Every push to `main` deploys to production via `.github/workflows/deploy.yml` (also runnable by hand from the Actions tab). The runner builds the image with the commit SHA baked in, streams it to the Lightsail box over SSH (`docker save | docker load`, no registry), restarts the container with `docker compose up -d` in `/www/personal-website`, then waits for `/status` to report the new commit, first on the box and then through Cloudflare. If the on-box check fails, it restores the previous image (kept as `personal-site:previous`). Other apps on the box are not touched.
+
+Repo secrets: `DEPLOY_SSH_KEY` (private key), `DEPLOY_HOST`, `DEPLOY_USER`. Optional: `DEPLOY_KNOWN_HOSTS` secret (output of `ssh-keyscan <host>`, pins the host key) and a `DEPLOY_PATH` repo variable if the compose folder moves. The box's own `docker-compose.yml` and `server/.env` are used as-is; the workflow doesn't overwrite them.
+
 ## Status
 
 `GET /status` returns a JSON health report: overall `status` (`ok`, or `degraded` when the database is unreachable), timestamp, start time, uptime, package version, commit, environment, a database ping, current feature toggles and memory use. It always answers 200 while the process is up, since the site works without the database. The database check is cached for 15 s and the route is limited to 60 requests/min per IP. Nothing secret is included (no hosts, IPs or env values).
