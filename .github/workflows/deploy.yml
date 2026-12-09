@@ -1,0 +1,136 @@
+# Deploy to the Lightsail box on every push to main.
+#
+# The image is built here on the runner, not on the box: the box is a 2 GB
+# instance shared with /dogbreeds and /shoeper-bowl, and a CRA build there can
+# run it out of memory. The image is streamed over SSH with `docker load`, so
+# there's no registry and no git checkout on the box.
+#
+# Only the personal-site container is touched. The previous image is kept as
+# personal-site:previous and restored automatically if the health check fails.
+#
+# Secrets: DEPLOY_SSH_KEY (private key), DEPLOY_HOST, DEPLOY_USER.
+# Optional: DEPLOY_KNOWN_HOSTS secret (pinned host key; otherwise ssh-keyscan),
+#           DEPLOY_PATH variable (folder with docker-compose.yml on the box).
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits for the running one instead of
+# killing it halfway through a container swap.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # -eo pipefail, so a broken `docker save | ssh` pipe fails the step
+
+env:
+  IMAGE: personal-site
+  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/www/personal-website' }}
+  STATUS_URL: https://willmarsh.dev/status
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://willmarsh.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: |
+          docker build \
+            --file dockerfile \
+            --build-arg DD_GIT_COMMIT_SHA="$GITHUB_SHA" \
+            --build-arg DD_GIT_REPOSITORY_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --tag "$IMAGE:latest" \
+            .
+
+      - name: Set up SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ]; then
+            echo "::error::DEPLOY_SSH_KEY, DEPLOY_HOST and DEPLOY_USER secrets must be set"; exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$DEPLOY_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -T 15 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" > ~/.ssh/known_hosts
+          fi
+          cat >> ~/.ssh/config <<EOF
+          Host deploy
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            ServerAliveInterval 30
+          EOF
+          ssh deploy true
+
+      - name: Ship image and restart site
+        run: |
+          # Keep the running image so we can roll back.
+          ssh deploy "sudo docker image inspect $IMAGE:latest >/dev/null 2>&1 && sudo docker tag $IMAGE:latest $IMAGE:previous || true"
+          docker save "$IMAGE:latest" | gzip -1 | ssh deploy "gunzip | sudo docker load"
+          ssh deploy "cd '$DEPLOY_PATH' && sudo docker compose up -d --no-build"
+
+      - name: Health check (on the box)
+        id: health
+        run: |
+          want="${GITHUB_SHA:0:7}"
+          # On the box first (no Cloudflare in the way), waiting for the new commit.
+          for i in $(seq 1 30); do
+            got=$(ssh deploy "curl -fsS --max-time 5 http://localhost:3001/status" 2>/dev/null | jq -r '.commit // empty' || true)
+            [ "$got" = "$want" ] && break
+            sleep 2
+          done
+          if [ "$got" != "$want" ]; then
+            echo "::error::Container never reported commit $want (last: ${got:-none})"
+            ssh deploy "sudo docker logs --tail 50 personal-site" || true
+            exit 1
+          fi
+
+      # Separate step so a Cloudflare hiccup fails the run without rolling back
+      # a container that just passed the on-box check.
+      - name: Health check (public URL)
+        run: |
+          want="${GITHUB_SHA:0:7}"
+          body=$(curl -fsS --max-time 10 --retry 5 --retry-delay 3 --retry-all-errors \
+            -A "personal-website-deploy" "$STATUS_URL")
+          echo "$body" | jq .
+          status=$(echo "$body" | jq -r .status)
+          commit=$(echo "$body" | jq -r .commit)
+          if [ "$status" != "ok" ] || [ "$commit" != "$want" ]; then
+            echo "::error::$STATUS_URL reported status=$status commit=$commit (want ok / $want)"
+            exit 1
+          fi
+
+      - name: Roll back on failure
+        if: failure() && steps.health.outcome == 'failure'
+        run: |
+          ssh deploy "sudo docker image inspect $IMAGE:previous >/dev/null 2>&1 || { echo 'No previous image to roll back to'; exit 1; }
+            sudo docker tag $IMAGE:previous $IMAGE:latest
+            cd '$DEPLOY_PATH' && sudo docker compose up -d --no-build"
+          echo "::warning::Rolled back to the previous image"
+
+      - name: Clean up old layers
+        if: success()
+        # Only dangling (untagged) images; tagged images for other apps are untouched.
+        run: ssh deploy "sudo docker image prune -f" || true
