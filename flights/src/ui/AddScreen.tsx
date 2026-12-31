@@ -39,7 +39,7 @@ export function AddScreen(p: Props) {
   return (
     <>
       <h1>Your year in flights</h1>
-      <p className="lead">Add the flights you took and get a 10 second video of them on a map.</p>
+      <p className="lead">Add the flights you took and get a short video of them on a map.</p>
 
       <div className="field inline"><label htmlFor="year">Year</label>
         <select id="year" value={p.year} onChange={(e) => p.onYear(+e.target.value)}>{p.years.map((y) => <option key={y}>{y}</option>)}</select></div>

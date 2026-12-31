@@ -1,4 +1,4 @@
-import { SHAPES, DURATION, type Recap, type Shape } from './recap';
+import { SHAPES, type Recap, type Shape } from './recap';
 import type { Surface } from './globe';
 
 const FPS = 30;
@@ -31,10 +31,10 @@ export async function makeVideo(recap: Recap, shape: Shape, onProgress: (fractio
   const s = surface(shape);
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
-  const source = new CanvasSource(s.ctx.canvas, { codec, bitrate: 12_000_000, keyFrameInterval: 2 });
+  const source = new CanvasSource(s.ctx.canvas, { codec, bitrate: 8_000_000, keyFrameInterval: 2 });
   output.addVideoTrack(source, { frameRate: FPS });
   await output.start();
-  const frames = DURATION * FPS;
+  const frames = recap.duration * FPS;
   try {
     for (let i = 0; i < frames; i++) {
       signal.throwIfAborted();

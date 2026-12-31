@@ -12,7 +12,6 @@ export const SHAPES: Record<Shape, { w: number; h: number; label: string; hint: 
   square: { w: 1080, h: 1080, label: 'Square', hint: 'Feed posts' },
   wide: { w: 1920, h: 1080, label: 'Widescreen', hint: 'YouTube, slides' },
 };
-export const DURATION = 10;
 
 export interface RecapInput { stats: Stats; year: number; name?: string; units: Units; shape: Shape }
 
@@ -34,13 +33,21 @@ const LAYOUTS: Record<Shape, Layout> = {
   wide: { title: { x: 84, y: 168, size: 96, width: 760 }, panel: { x: 72, w: 760, bottom: 1000 }, globe: { x: 1370, half: 490, top: 0 }, columns: 1 },
 };
 
-const ROUTES_START = 0.9, ROUTES_END = 4.7, DISTANCE_END = 6, EXTREMES_END = 7.2, FADE = 0.45;
+const ROUTES_START = 1.1, FADE = 0.45;
+/** Seconds each closing panel stays up. */
+const HOLD = { distance: 3, extremes: 3, favorites: 3, summary: 4.5 };
+/** Seconds for a typical flight, and for a year with only a couple of them. */
+const PER_FLIGHT = 1.2, PER_FLIGHT_FEW = 2.2;
+/** Busy years speed up rather than run past a minute, which keeps the video easy to post. */
+const MAX_SECONDS = 60;
 
 export interface Still { id: string; label: string }
 
 export class Recap {
   readonly size: { w: number; h: number };
   readonly stills: Still[];
+  /** Length of the video in seconds. It grows with the number of flights. */
+  readonly duration: number;
   private layout: Layout;
   private routes: Route[];
   private flights: { leg: Leg; key: string; a: Vec; b: Vec; start: number; length: number }[];
@@ -49,6 +56,8 @@ export class Recap {
   private everything: Camera & { wide: boolean };
   private longest: Camera;
   private hasExtremes: boolean;
+  private routesEnd: number;
+  private cues: { panel: Panel; at: number }[];
   private rows: Row[];
   private favorites: Row[];
 
@@ -59,13 +68,26 @@ export class Recap {
     this.routes = uniqueRoutes(stats.legs);
     const half = this.layout.globe.half;
 
+    this.hasExtremes = routeKey(stats.longest) !== routeKey(stats.shortest);
     const n = stats.legs.length;
-    const span = ROUTES_END - ROUTES_START;
-    const length = clamp((span / n) * 1.7, 0.42, 1.5);
-    const step = n > 1 ? (span - length) / (n - 1) : 0;
-    this.flights = stats.legs.map((leg, i) => ({
-      leg, key: routeKey(leg), a: airportVec(leg.from), b: airportVec(leg.to), length, start: ROUTES_START + (n > 1 ? i * step : 0.3),
-    }));
+    const panels = (['distance', 'extremes', 'favorites', 'summary'] as const).filter((p) => p !== 'extremes' || this.hasExtremes);
+    const closing = panels.reduce((sum, p) => sum + HOLD[p], 0);
+    const flying = Math.min(n * (n <= 3 ? PER_FLIGHT_FEW : PER_FLIGHT), MAX_SECONDS - ROUTES_START - closing);
+    // Flights run back to back, so only one plane is ever in the air. Longer ones get a little more time.
+    const weights = stats.legs.map((l) => 0.7 + Math.sqrt(l.km / 12000));
+    const weight = weights.reduce((x, y) => x + y, 0);
+    let clock = ROUTES_START;
+    this.flights = stats.legs.map((leg, i) => {
+      const length = (flying * weights[i]) / weight;
+      const start = clock;
+      clock += length;
+      return { leg, key: routeKey(leg), a: airportVec(leg.from), b: airportVec(leg.to), length, start };
+    });
+    this.routesEnd = clock + 0.3;
+    this.cues = [{ panel: 'routes', at: ROUTES_START - 0.35 }];
+    let at = this.routesEnd;
+    for (const panel of panels) { this.cues.push({ panel, at }); at += HOLD[panel]; }
+    this.duration = Math.round(at);
     let km = 0;
     this.runningKm = stats.legs.map((l) => (km += l.km));
 
@@ -81,7 +103,6 @@ export class Recap {
     const l = stats.longest;
     const a = airportVec(l.from), b = airportVec(l.to);
     this.longest = { look: slerp(a, b, 0.5), radius: fit([a, slerp(a, b, 0.5), b], half, 6).radius };
-    this.hasExtremes = routeKey(stats.longest) !== routeKey(stats.shortest);
 
     const dist = (x: number) => `${formatDistance(x, units)} ${units}`;
     const pair = (x: Leg) => `${x.from.iata} to ${x.to.iata}`;
@@ -110,25 +131,30 @@ export class Recap {
 
   /** Draws the video at `t` seconds. */
   draw(s: Surface, t: number) {
-    const extremesEnd = this.hasExtremes ? EXTREMES_END : DISTANCE_END + 0.7;
-    const cues: [Panel, number][] = [['routes', ROUTES_START - 0.35], ['distance', ROUTES_END + 0.15]];
-    if (this.hasExtremes) cues.push(['extremes', DISTANCE_END]);
-    cues.push(['summary', extremesEnd]);
-
     let index = -1;
-    cues.forEach(([, at], i) => { if (t >= at) index = i; });
-    const now = cues[Math.max(index, 0)];
-    const mix = index < 0 ? 0 : ease((t - now[1]) / FADE);
-    const previous = index > 0 ? cues[index - 1][0] : undefined;
-    const spotlight = this.hasExtremes ? ease((t - DISTANCE_END) / 0.5) * (1 - ease((t - extremesEnd) / 0.5)) : 0;
-    this.scene(s, { t, camera: this.camera(t, spotlight), spotlight, panel: now[0], previous, mix });
+    this.cues.forEach((c, i) => { if (t >= c.at) index = i; });
+    const now = this.cues[Math.max(index, 0)];
+    const mix = index < 0 ? 0 : ease((t - now.at) / FADE);
+    const previous = index > 0 ? this.cues[index - 1].panel : undefined;
+    const lit = this.cues.find((c) => c.panel === 'extremes');
+    const spotlight = lit ? ease((t - lit.at) / 0.8) * (1 - ease((t - lit.at - HOLD.extremes) / 0.8)) : 0;
+    this.scene(s, { t, camera: this.camera(t, spotlight), spotlight, panel: now.panel, previous, mix });
+  }
+
+  /** The flight under way at `t`, if any. There is never more than one. */
+  flightAt(t: number): { index: number; progress: number } | undefined {
+    let index = -1;
+    this.flights.forEach((f, i) => { if (t >= f.start) index = i; });
+    if (index < 0) return undefined;
+    const progress = (t - this.flights[index].start) / this.flights[index].length;
+    return progress < 1 ? { index, progress } : undefined;
   }
 
   /** Draws one of the pictures. */
   drawStill(s: Surface, id: string) {
     const spotlight = id === 'extremes' ? 1 : 0;
     const camera = spotlight ? this.longest : this.everything;
-    this.scene(s, { t: DURATION, camera, spotlight, panel: id === 'map' ? 'routes' : (id as Panel), mix: 1 });
+    this.scene(s, { t: this.duration, camera, spotlight, panel: id === 'map' ? 'routes' : (id as Panel), mix: 1 });
   }
 
   private camera(t: number, spotlight: number): Camera {
@@ -139,7 +165,6 @@ export class Recap {
 
     // Hopping between far and near flights should not swing the zoom about.
     const closest = Math.max(3.4, this.everything.radius / half);
-    const sigma = Math.max(0.42, first.length * 0.5);
     let look: Vec = [0, 0, 0], zoom = 0, total = 0, zoomTotal = 0;
     for (const f of this.flights) {
       const centre = f.start + f.length / 2;
@@ -147,21 +172,21 @@ export class Recap {
       const arc = angle(f.a, f.b);
       // Short flights are framed whole. Long ones are followed, because both ends never fit on one side.
       const at = slerp(f.a, f.b, lerp(0.5, p, clamp((arc - 0.5) / 1)));
-      const w = Math.exp(-(((t - centre) / sigma) ** 2)) + 1e-9;
+      const w = Math.exp(-(((t - centre) / Math.max(0.5, f.length * 0.55)) ** 2)) + 1e-9;
       look = [look[0] + at[0] * w, look[1] + at[1] * w, look[2] + at[2] * w];
       total += w;
-      const wz = Math.exp(-(((t - centre) / 1.1) ** 2)) + 1e-9;
+      const wz = Math.exp(-(((t - centre) / 1.6) ** 2)) + 1e-9;
       zoom += wz * Math.log(clamp(0.8 / Math.sin(clamp(arc * 0.62 + 0.06, 0, Math.PI / 2)), 1, closest));
       zoomTotal += wz;
     }
     const following: Camera = { look: unit([look[0] / total, look[1] / total, look[2] / total]), radius: half * Math.exp(zoom / zoomTotal) };
 
     const [aLon, aLat] = toLonLat(this.everything.look);
-    const drift = (t - 7.5) * (this.everything.wide ? 13 : 0.8);
-    const overall: Camera = { look: toVec(aLon + drift, aLat), radius: this.everything.radius * (1 + (t - 5) * 0.004) };
+    const drift = (t - this.routesEnd - 6) * (this.everything.wide ? 4 : 0.4);
+    const overall: Camera = { look: toVec(aLon + drift, aLat), radius: this.everything.radius * (1 + (t - this.routesEnd) * 0.002) };
 
     let camera = mixCamera(opening, following, ease((t - 0.35) / 1));
-    camera = mixCamera(camera, overall, ease((t - ROUTES_END + 0.15) / 1));
+    camera = mixCamera(camera, overall, ease((t - this.routesEnd + 0.1) / 1.4));
     return mixCamera(camera, this.longest, spotlight);
   }
 
@@ -228,31 +253,21 @@ export class Recap {
   }
 
   private drawRoutes(s: Surface, view: View, t: number, spotlight: number) {
-    const { ctx } = s;
     const { longest, shortest } = this.input.stats;
     const lit = new Set([routeKey(longest), routeKey(shortest)]);
-    const flown = new Map<string, { done: number; active?: Recap['flights'][number] }>();
-    for (const f of this.flights) {
-      const p = (t - f.start) / f.length;
-      if (p <= 0) continue;
-      const r = flown.get(f.key) ?? { done: 0 };
-      if (p >= 1) r.done++; else r.active = f;
-      flown.set(f.key, r);
-    }
+    const now = this.flightAt(t);
+    const active = now && this.flights[now.index];
+    const flown = new Set(this.flights.filter((f, i) => t >= f.start && i !== now?.index).map((f) => f.key));
     const crowd = clamp(1.15 - this.routes.length / 160, 0.6, 1);
-    const planes: { x: number; y: number; heading: number; size: number }[] = [];
+    let plane: { x: number; y: number; heading: number } | undefined;
     for (const pass of [false, true]) {
       for (const r of this.routes) {
-        const state = flown.get(r.key);
-        if (!state || lit.has(r.key) !== pass) continue;
+        const flying = active?.key === r.key;
+        if ((!flown.has(r.key) && !flying) || lit.has(r.key) !== pass) continue;
         const alpha = pass ? 1 : 1 - spotlight * 0.82;
         const width = (5 + Math.min(4, Math.log2(r.count)) * 1.2) * crowd + (pass ? spotlight * 3 : 0);
-        if (state.done) drawPath(s, view, r.a, r.b, { width, alpha });
-        const f = state.active;
-        if (f) {
-          const head = drawPath(s, view, f.a, f.b, { width, alpha: state.done ? 0 : alpha, progress: ease((t - f.start) / f.length) });
-          if (head) planes.push({ ...head, size: clamp((angle(f.a, f.b) * view.radius) / 260, 0.55, 1.35) });
-        }
+        if (flown.has(r.key)) drawPath(s, view, r.a, r.b, { width, alpha });
+        if (flying) plane = drawPath(s, view, active.a, active.b, { width, alpha: flown.has(r.key) ? 0 : alpha, progress: ease(now!.progress) });
       }
     }
     const ends = new Set([longest.from.iata, longest.to.iata, shortest.from.iata, shortest.to.iata]);
@@ -260,9 +275,7 @@ export class Recap {
       iata: p.iata, v: p.v, weight: p.weight + (spotlight > 0.5 && ends.has(p.iata) ? 1e4 : 0),
       alpha: ease((t - p.first) / 0.25) * (ends.has(p.iata) ? 1 : 1 - spotlight),
     })), { size: this.input.shape === 'wide' ? 28 : 32 });
-    ctx.save();
-    for (const p of planes) drawPlane(s, p, planes.length > 3 ? Math.min(p.size, 1) : p.size);
-    ctx.restore();
+    if (plane && active) drawPlane(s, plane, clamp((angle(active.a, active.b) * view.radius) / 260, 0.55, 1.35));
   }
 
   private panelHeight(panel: Panel) {
@@ -292,12 +305,13 @@ export class Recap {
         if (p >= 0.5) count = i + 1;
         km += p * (this.runningKm[i] - (this.runningKm[i - 1] ?? 0));
       });
-      const over = t >= ROUTES_END;
+      const over = t >= this.routesEnd;
+      const named = this.flights.reduce((sum, f) => sum + f.length, 0) / n >= 0.9;
       // Flight by flight when there is time to read it, otherwise the month.
       const caption = over ? `${plural(stats.airports, 'airport')}${stats.countries > 1 ? `, ${stats.countries} countries` : ''}`
-        : n <= 10 ? `${shortCity(last.leg.from)} to ${shortCity(last.leg.to)}` : formatDay(last.leg.flight.date, { month: 'long' });
-      this.text(ctx, caption, x, r.y + 78, { size: 42, weight: 500, color: COLORS.inkSoft, width: over || n > 10 ? width : width - 150 });
-      if (!over && n <= 10) this.text(ctx, formatDay(last.leg.flight.date), right, r.y + 78, { size: 42, weight: 500, color: COLORS.inkSoft, align: 'right' });
+        : named ? `${shortCity(last.leg.from)} to ${shortCity(last.leg.to)}` : formatDay(last.leg.flight.date, { month: 'long' });
+      this.text(ctx, caption, x, r.y + 78, { size: 42, weight: 500, color: COLORS.inkSoft, width: over || !named ? width : width - 150 });
+      if (!over && named) this.text(ctx, formatDay(last.leg.flight.date), right, r.y + 78, { size: 42, weight: 500, color: COLORS.inkSoft, align: 'right' });
       const size = this.input.shape === 'wide' ? 84 : 104;
       // Placed for the final count, so the distance does not shift as the numbers climb.
       ctx.font = `700 ${size}px ${FONT}`;
@@ -309,7 +323,7 @@ export class Recap {
     }
 
     if (panel === 'distance') {
-      const p = settle((t - ROUTES_END - 0.35) / 0.8);
+      const p = settle((t - this.routesEnd - 0.35) / 1.2);
       const whole = stats.laps >= 1;
       const figure = (v: number) => (whole ? formatLaps(v) : formatAround(v));
       const used = this.text(ctx, figure(stats.laps * p), x - 6, r.y + 204, { size: 200, weight: 700 });

@@ -22,7 +22,7 @@ const add = (draw: (s: { ctx: CanvasRenderingContext2D; w: number; h: number; sc
   const t0 = performance.now(); draw({ ctx: c.getContext('2d')!, w, h, scale }); c.title = `${Math.round(performance.now() - t0)}ms`; document.body.append(c);
 };
 if (q.get('stills')) for (const s of recap.stills) add((x) => recap.drawStill(x, s.id));
-else for (const t of (q.get('t') ?? '0.3,1.2,2.2,3.4,4.5,5.6,6.7,9').split(',')) add((x) => recap.draw(x, +t));
+else for (const t of (q.get('t') ?? [0.03, 0.1, 0.3, 0.5, 0.7, 0.8, 0.87, 0.97].map((f) => f * recap.duration).join()).split(',')) add((x) => recap.draw(x, +t));
 document.body.dataset.ready = [...document.querySelectorAll('canvas')].map((c) => c.title).join(' ');
 
 // ?og=1 saves the link preview image as public/og.png's replacement.

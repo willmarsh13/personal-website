@@ -1,6 +1,6 @@
 # flights.willmarsh.dev
 
-Turns a year of flights into a 10 second video or a set of pictures. Everything happens in the visitor's browser: files are read there, the video is encoded there, and no flight data is sent anywhere. Hosted as static files on a Cloudflare Worker, separate from the main site's Docker deploy (the Dockerfile only copies `client/` and `server/`).
+Turns a year of flights into a short video or a set of pictures. Everything happens in the visitor's browser: files are read there, the video is encoded there, and no flight data is sent anywhere. Hosted as static files on a Cloudflare Worker, separate from the main site's Docker deploy (the Dockerfile only copies `client/` and `server/`).
 
 | Folder | What |
 |---|---|
@@ -36,6 +36,7 @@ The `custom_domain` route in `wrangler.jsonc` creates the DNS record and certifi
 ## Good to know
 
 - `public/_headers` sets a content security policy that blocks requests to other origins. That is what backs up the privacy promise on the page, so keep it if you add anything.
+- The video grows with the number of flights, from about 15 seconds up to a minute. Flights play one after another. The timings are at the top of `src/render/recap.ts`.
 - Video needs WebCodecs. Browsers without it are offered the pictures.
 - The bending at the edge of the page's glass panels is Chromium only. Other browsers get plain frosted glass. The glass inside the video is drawn on canvas and is the same everywhere.
 - Flights are kept in `sessionStorage`, so they survive a refresh and are gone when the tab closes.

@@ -86,7 +86,7 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
           {(Object.keys(SHAPES) as Shape[]).map((s) => (
             <label key={s}><input type="radio" name="shape" checked={shape === s} onChange={() => setShape(s)} /><span>{SHAPES[s].label}</span></label>
           ))}
-          <p className="note">{SHAPES[shape].hint}</p>
+          <p className="note">{SHAPES[shape].hint}. {recap.duration} seconds.</p>
         </fieldset>
         <fieldset className="choice"><legend>Distance</legend>
           {(['mi', 'km'] as const).map((u) => (
