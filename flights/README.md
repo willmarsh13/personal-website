@@ -1,6 +1,6 @@
 # flights.willmarsh.dev
 
-Turns a year of flights into a short video or a set of pictures. Everything happens in the visitor's browser: files are read there, the video is encoded there, and no flight data is sent anywhere. Hosted as static files on a Cloudflare Worker, separate from the main site's Docker deploy (the Dockerfile only copies `client/` and `server/`).
+Turns a year of flights into a short video or a set of pictures. Everything happens in the visitor's browser: files are read there, the video is encoded there, and no flight data is sent anywhere. Hosted as static files on a Cloudflare Worker (with a little code to title shared links), separate from the main site's Docker deploy (the Dockerfile only copies `client/` and `server/`).
 
 | Folder | What |
 |---|---|
@@ -9,7 +9,9 @@ Turns a year of flights into a short video or a set of pictures. Everything happ
 | `src/lib/flights.ts`, `stats.ts` | Combining duplicates, ordering, totals |
 | `src/render/recap.ts` | The video: layouts, timeline and panels |
 | `src/render/globe.ts`, `glass.ts`, `export.ts` | Map, glass effect, MP4 and PNG export |
-| `src/ui/` | The page |
+| `src/lib/assistants.ts` | AI assistants and which ones open with the question filled in |
+| `src/lib/share.ts`, `worker/index.ts` | Shared links and their preview titles |
+| `src/ui/` | The pages. `App.tsx` maps addresses to them |
 | `dev/frames.html` | Contact sheet of video frames for design checks. Not part of the build |
 
 ## Work on it
@@ -37,6 +39,8 @@ The `custom_domain` route in `wrangler.jsonc` creates the DNS record and certifi
 
 - `public/_headers` sets a content security policy that blocks requests to other origins. That is what backs up the privacy promise on the page, so keep it if you add anything.
 - The video grows with the number of flights, from about 15 seconds up to a minute. Flights play one after another. The timings are at the top of `src/render/recap.ts`.
+- Shared links look like `/shared?name=Will&year=2026#flights=...`. Browsers never send the part after the `#`, so the server sees the name and year but not the flights.
+- Assistant links that fill in the question (`?q=`) are mostly undocumented and can stop working. Recheck them now and then.
 - Video needs WebCodecs. Browsers without it are offered the pictures.
 - The bending at the edge of the page's glass panels is Chromium only. Other browsers get plain frosted glass. The glass inside the video is drawn on canvas and is the same everywhere.
 - Flights are kept in `sessionStorage`, so they survive a refresh and are gone when the tab closes.

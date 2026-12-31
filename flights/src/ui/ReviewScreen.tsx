@@ -9,7 +9,6 @@ interface Props {
   flights: Flight[];
   year: number;
   years: number[];
-  sample: boolean;
   startAdding: boolean;
   onYear: (y: number) => void;
   onChange: (flights: Flight[]) => void;
@@ -31,14 +30,13 @@ export function ReviewScreen(p: Props) {
   return (
     <>
       <div className="title-row">
-        <h1>{p.sample ? 'Example flights' : 'Check your flights'}</h1>
+        <h1>Check your flights</h1>
         <div className="field inline"><label htmlFor="r-year">Year</label>
           <select id="r-year" value={p.year} onChange={(e) => p.onYear(+e.target.value)}>
             {p.years.map((y) => <option key={y} value={y}>{y} ({formatCount(p.flights.filter((f) => f.date.startsWith(`${y}-`)).length)})</option>)}
           </select></div>
       </div>
       <p className="lead">
-        {p.sample ? 'These are made up, to show how it works. ' : ''}
         {plural(included, 'flight')} in {p.year}.{checks > 0 && ` ${checks} ${checks === 1 ? 'needs' : 'need'} a look.`}
       </p>
 
@@ -70,8 +68,8 @@ export function ReviewScreen(p: Props) {
       <div className="actions end">
         <button className="primary" disabled={!included} onClick={p.onMake}>Make my recap</button>
         <button onClick={() => setEditing('new')}>Add a flight</button>
-        <button onClick={p.onAddMore}>{p.sample ? 'Add your own flights' : 'Import more'}</button>
-        {!p.sample && <button className="danger" onClick={p.onClear}>Remove all</button>}
+        <button onClick={p.onAddMore}>Import more</button>
+        {p.flights.length > 0 && <button className="danger" onClick={p.onClear}>Remove all</button>}
       </div>
     </>
   );

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatAround, formatCount, formatDistance, unitName, type Stats } from '../lib/stats';
+import { NAME_LENGTH } from '../lib/share-title';
 import type { Units } from '../lib/types';
 import { canMakeVideo, makePictures, makeVideo, save, zip } from '../render/export';
 import { Recap, SHAPES, type Shape } from '../render/recap';
 import { Glass } from './Glass';
 import { Player } from './Player';
+import { ShareLink } from './ShareLink';
 
 interface Props { stats: Stats; year: number; units: Units; sample: boolean; onUnits: (u: Units) => void; onBack: () => void }
 
@@ -24,6 +26,7 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
   const abort = useRef<AbortController>(undefined);
 
   const recap = useMemo(() => new Recap({ stats, year, units, shape, name }), [stats, year, units, shape, name]);
+  const flights = useMemo(() => stats.legs.map((l) => l.flight), [stats]);
   const prefix = `${year}-in-flights`;
 
   // Anything already made is out of date once the recap changes.
@@ -80,8 +83,8 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
         <h1>{sample ? 'Example recap' : `${year} in flights`}</h1>
         <p className="lead">{formatCount(stats.legs.length)} {stats.legs.length === 1 ? 'flight' : 'flights'}, {formatDistance(stats.km, units)} {unitName(units)}, {formatAround(stats.laps)} {stats.laps < 1 && 'of the way '}around the Earth.</p>
 
-        <div className="field"><label htmlFor="name">Name on the video</label>
-          <input id="name" value={name} maxLength={24} placeholder="Optional" autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></div>
+        <div className="field"><label htmlFor="name">First name on the video</label>
+          <input id="name" value={name} maxLength={NAME_LENGTH} placeholder="Optional" autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></div>
         <fieldset className="choice"><legend>Shape</legend>
           {(Object.keys(SHAPES) as Shape[]).map((s) => (
             <label key={s}><input type="radio" name="shape" checked={shape === s} onChange={() => setShape(s)} /><span>{SHAPES[s].label}</span></label>
@@ -106,6 +109,7 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
               {videoOk && (video && canShare([video]) && touch()
                 ? <button className="primary" onClick={() => share([video])}>Save or share video</button>
                 : <button className="primary" disabled={!!job} onClick={downloadVideo}>Download video</button>)}
+              {!sample && <ShareLink flights={flights} year={year} units={units} shape={shape} name={name} onName={setName} />}
               {pictures.length > 0 && touch() && canShare(pictures.map((p) => p.file))
                 ? <button onClick={() => share(pictures.map((p) => p.file))}>Save or share pictures</button>
                 : <button className={videoOk ? '' : 'primary'} disabled={!!job} onClick={downloadPictures}>{job ? 'Making pictures' : 'Download pictures'}</button>}

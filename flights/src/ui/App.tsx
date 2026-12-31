@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { loadAirports } from '../lib/airports';
+import { ASSISTANTS } from '../lib/assistants';
 import { flightsFor, mergeFlights, yearsIn } from '../lib/flights';
 import { importFiles, importText } from '../lib/import';
 import { sampleFlights } from '../lib/sample';
+import { readShared } from '../lib/share';
+import { SHARE_PATH, shareTitle } from '../lib/share-title';
 import { defaultUnits, getStats, plural } from '../lib/stats';
 import type { Draft, Flight, ImportResult, Units } from '../lib/types';
-import { AddScreen } from './AddScreen';
+import { AddFiles, AskAssistant, ChooseAssistant, ChooseSource, isFileSource, PasteAnswer, TypeFlights, Welcome, type AddProps } from './AddScreens';
 import { Backdrop } from './Backdrop';
 import { Glass } from './Glass';
 import { RecapScreen } from './RecapScreen';
 import { ReviewScreen } from './ReviewScreen';
-
-type Screen = 'add' | 'review' | 'recap';
+import { Link, navigate, useAddress } from './router';
+import { SharedScreen } from './SharedScreen';
 
 const today = new Date();
 /** In the first half of a year, people are looking back at the one before. */
@@ -23,7 +27,7 @@ const NONE: Flight[] = [];
 function restore(): Flight[] {
   try {
     const saved: unknown = JSON.parse(sessionStorage.getItem(STORE) ?? '[]');
-    return Array.isArray(saved) ? (saved as Flight[]) : [];
+    return Array.isArray(saved) ? (saved as Flight[]).filter((f) => f.source !== 'sample') : [];
   } catch {
     return [];
   }
@@ -31,42 +35,79 @@ function restore(): Flight[] {
 
 export function App() {
   const [flights, setFlights] = useState<Flight[]>(restore);
-  const [screen, setScreen] = useState<Screen>(flights.length ? 'review' : 'add');
+  const address = useAddress();
   const [ready, setReady] = useState(false);
-  const [year, setYear] = useState(() => { const y = yearsIn(flights); return !y.length || y.includes(RECAP_YEAR) ? RECAP_YEAR : y[0]; });
+  const { pathname: path, search, hash } = new URL(address, location.origin);
+  const page = path.replace(/\/+$/, '') || '/';
+  const asked = Number(new URLSearchParams(search).get('year'));
+  const [firstYear] = useState(() => { const y = yearsIn(flights); return !y.length || y.includes(RECAP_YEAR) ? RECAP_YEAR : y[0]; });
+  const year = Number.isInteger(asked) && asked >= 1950 && asked <= today.getFullYear() + 1 ? asked : firstYear;
   const [units, setUnits] = useState<Units>(defaultUnits);
   const [busy, setBusy] = useState<{ label: string; fraction: number }>();
   const [notice, setNotice] = useState<{ text: string; problems: string[] }>();
   const [dragging, setDragging] = useState(false);
   const [startAdding, setStartAdding] = useState(false);
-  const sample = flights.length > 0 && flights.every((f) => f.source === 'sample');
+  const content = useRef<HTMLElement>(null);
 
   useEffect(() => { void loadAirports().then(() => setReady(true)); }, []);
   useEffect(() => {
     try { sessionStorage.setItem(STORE, JSON.stringify(flights)); } catch { /* Private windows can refuse storage. */ }
   }, [flights]);
-  useEffect(() => { scrollTo(0, 0); }, [screen]);
 
-  const go = (next: Screen) => { setNotice(undefined); setScreen(next); };
+  /** Every page of the visitor's own recap carries its year. */
+  const to = useCallback((next: string, y = year) => `${next}?year=${y}`, [year]);
+  const setYear = (y: number) => navigate(to(page, y), true);
+
+  const shared = useMemo(() => (page === SHARE_PATH ? readShared(search, hash) : undefined), [page, search, hash]);
+  const isExample = page === '/example';
+  const source = useMemo(() => shared?.flights ?? (isExample ? mergeFlights([], sampleFlights(year)).flights : flights), [shared, isExample, year, flights]);
+  const stats = useMemo(() => (ready ? getStats(flightsFor(source, shared?.year ?? year)) : undefined), [ready, source, shared, year]);
+  const isRecap = page === '/recap' || isExample || (page === SHARE_PATH && !!shared);
+
+  const [, , step = '', id = '', last = ''] = page.split('/');
+  const assistant = step === 'ai' ? ASSISTANTS.find((a) => a.id === id) : undefined;
+  const known = page === '/' || page === '/add' || page === '/add/ai' || page === '/add/type' || page === '/flights' || isRecap || page === SHARE_PATH
+    || (page.startsWith('/add/') && ((isFileSource(step) && !id) || (!!assistant && (!last || page === `/add/ai/${id}/answer`))));
+
+  // Pages that need flights send people to where they can add some.
+  useEffect(() => {
+    if (!known) navigate('/', true);
+    else if (page === '/flights' && !flights.length && !startAdding) navigate(to('/add'), true);
+    else if (page === '/recap' && ready && !stats) navigate(to(flights.length ? '/flights' : '/add'), true);
+  }, [known, page, flights.length, startAdding, ready, stats, to]);
+
+  // Moving between pages: back to the top, a new title, and the heading read out by screen readers.
+  const previous = useRef(page);
+  useEffect(() => {
+    if (page !== previous.current) {
+      previous.current = page;
+      scrollTo(0, 0);
+      const heading = content.current?.querySelector('h1');
+      if (heading) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+      if (page !== '/flights') setNotice(undefined);
+    }
+    document.title = shared ? shareTitle(shared.name, shared.year)
+      : page === '/' ? 'Your year in flights' : `${content.current?.querySelector('h1')?.textContent ?? 'Your year'} | Your year in flights`;
+  }, [page, shared, ready]);
 
   const receive = useCallback((result: ImportResult) => {
-    const base = flights.every((f) => f.source === 'sample') ? [] : flights;
-    const merged = mergeFlights(base, result.drafts);
+    const merged = mergeFlights(flights, result.drafts);
     if (!result.drafts.length) {
       setNotice({ text: result.canceled ? 'Only canceled flights were found.' : 'No flights were found.', problems: result.problems });
       return;
     }
-    setFlights(merged.flights);
+    // The page changes below, and it needs to find these flights already in place.
+    flushSync(() => setFlights(merged.flights));
     const counts = new Map(yearsIn(merged.flights).map((y) => [y, merged.flights.filter((f) => f.date.startsWith(`${y}-`)).length]));
-    if (counts.size && !counts.has(year)) setYear([...counts].sort((a, b) => b[1] - a[1])[0][0]);
+    const best = counts.size && !counts.has(year) ? [...counts].sort((a, b) => b[1] - a[1])[0][0] : year;
     setNotice({
       text: [`Added ${plural(merged.added, 'flight')}.`, merged.duplicates ? `Combined ${plural(merged.duplicates, 'duplicate')}.` : '',
         result.canceled ? `Left out ${plural(result.canceled, 'canceled flight')}.` : ''].filter(Boolean).join(' '),
       problems: result.problems,
     });
     setStartAdding(false);
-    setScreen('review');
-  }, [flights, year]);
+    navigate(to('/flights', best));
+  }, [flights, year, to]);
 
   const run = useCallback(async (work: () => Promise<ImportResult>, label: string) => {
     setNotice(undefined);
@@ -94,48 +135,64 @@ export function App() {
 
   const saveFlight = (draft: Draft, id?: string) => {
     const old = flights.find((f) => f.id === id);
-    const rest = flights.filter((f) => f.id !== id && !(f.source === 'sample' && !old));
+    const rest = flights.filter((f) => f.id !== id);
     const merged = mergeFlights(rest, [draft]);
     setFlights(old ? merged.flights.map((f) => (rest.some((r) => r.id === f.id) ? f : { ...f, include: old.include })) : merged.flights);
-    if (draft.date) setYear(+draft.date.slice(0, 4));
+    if (draft.date) navigate(to('/flights', +draft.date.slice(0, 4)), true);
   };
 
-  const stats = useMemo(() => (ready ? getStats(flightsFor(flights, year)) : undefined), [ready, flights, year]);
   const found = yearsIn(flights);
   const addYears = Array.from({ length: 12 }, (_, i) => today.getFullYear() - i);
-  const showing: Screen = screen === 'recap' && !stats ? 'review' : screen;
+  const add: AddProps = {
+    year, years: [...new Set([year, ...addYears, ...found])].sort((a, b) => b - a), busy, hasFlights: flights.length > 0, to, onYear: setYear, onFiles: addFiles,
+    onText: (text, ai) => void run(() => importText(text, year, ai ? 'assistant' : 'text'), 'your text'),
+    onManual: () => { setStartAdding(true); navigate(to('/flights')); },
+  };
+
+  const screen = () => {
+    if (page === '/add') return <ChooseSource {...add} />;
+    if (page === '/add/ai') return <ChooseAssistant {...add} />;
+    if (assistant && last) return <PasteAnswer {...add} assistant={assistant} />;
+    if (assistant) return <AskAssistant {...add} assistant={assistant} onAsked={() => navigate(to(`/add/ai/${assistant.id}/answer`))} />;
+    if (page.startsWith('/add/') && isFileSource(step)) return <AddFiles {...add} source={step} />;
+    if (page === '/add/type') return <TypeFlights {...add} />;
+    if (page === '/flights') {
+      return (
+        <ReviewScreen flights={ready ? flights : NONE} year={year} years={[...new Set([year, ...found])].sort((a, b) => b - a)} startAdding={startAdding}
+          onYear={setYear} onChange={setFlights} onSave={saveFlight} onAddMore={() => { setStartAdding(false); navigate(to('/add')); }}
+          onClear={() => { if (confirm('Remove all your flights from this page?')) { setStartAdding(false); setFlights([]); navigate(to('/add')); } }}
+          onMake={() => navigate(to('/recap'))} />
+      );
+    }
+    if (page === SHARE_PATH) {
+      return <><h1>This link is incomplete</h1><p className="lead">Part of it is missing. Ask for it again, or make your own.</p>
+        <div className="actions end"><Link className="button primary" to="/">Make your own</Link></div></>;
+    }
+    return <Welcome {...add} />;
+  };
+
+  const recap = isRecap && stats && (shared ? <SharedScreen shared={shared} stats={stats} />
+    : <RecapScreen key={page} stats={stats} year={year} units={units} onUnits={setUnits} sample={isExample} onBack={() => navigate(to(isExample ? '/add' : '/flights'))} />);
 
   return (
     <>
-      <Backdrop flights={ready && showing !== 'recap' ? flights : NONE} year={year} still={showing === 'recap'} />
-      <main className={showing}>
-        {showing === 'recap' && stats
-          ? <RecapScreen stats={stats} year={year} units={units} onUnits={setUnits} sample={sample}
-              onBack={() => go(sample ? 'add' : 'review')} />
-          : (
-            <Glass className="panel">
-              {notice && (
-                <div className="notice" role="status">
-                  <p>{notice.text}</p>
-                  {notice.problems.length > 0 && (
-                    <details><summary>{plural(notice.problems.length, 'item')} could not be added</summary>
-                      <ul>{notice.problems.slice(0, 30).map((x, i) => <li key={i}>{x}</li>)}</ul></details>
-                  )}
-                </div>
-              )}
-              {showing === 'add' ? (
-                <AddScreen year={year} years={[...new Set([...addYears, ...found])].sort((a, b) => b - a)} busy={busy} hasFlights={flights.length > 0 && !sample}
-                  onYear={setYear} onFiles={addFiles}
-                  onText={(text, ai) => void run(() => importText(text, year, ai ? 'assistant' : 'text'), 'your text')}
-                  onManual={() => { setStartAdding(true); go('review'); }} onReview={() => go('review')}
-                  onSample={() => { setFlights(mergeFlights([], sampleFlights(year)).flights); go('recap'); }} />
-              ) : (
-                <ReviewScreen flights={ready ? flights : []} year={year} years={[...new Set([year, ...found])].sort((a, b) => b - a)} sample={sample} startAdding={startAdding}
-                  onYear={setYear} onChange={setFlights} onSave={saveFlight} onAddMore={() => { setStartAdding(false); go('add'); }}
-                  onClear={() => { if (confirm('Remove all your flights from this page?')) { setFlights([]); go('add'); } }} onMake={() => go('recap')} />
-              )}
-            </Glass>
-          )}
+      <Backdrop flights={ready && !isRecap ? flights : NONE} year={year} still={isRecap} />
+      <main ref={content} className={isRecap ? 'recap-page' : page === '/flights' ? 'review' : 'add'}>
+        {recap || (!isRecap && (
+          <Glass className="panel">
+            {notice && (
+              <div className="notice" role="status">
+                <p>{notice.text}</p>
+                {notice.problems.length > 0 && (
+                  <details><summary>{plural(notice.problems.length, 'item')} could not be added</summary>
+                    <ul>{notice.problems.slice(0, 30).map((x, i) => <li key={i}>{x}</li>)}</ul></details>
+                )}
+              </div>
+            )}
+            <div className="step" key={page}>{screen()}</div>
+          </Glass>
+        ))}
+        {isRecap && ready && !stats && page === SHARE_PATH && <Glass className="panel"><h1>This link has no flights</h1><p className="lead"><Link to="/">Make your own</Link></p></Glass>}
       </main>
       <footer>
         <a href="https://willmarsh.dev">Will Marsh</a>

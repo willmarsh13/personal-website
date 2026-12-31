@@ -1,10 +1,11 @@
-// Flights site: static files only, no Worker code, so nothing a visitor adds can reach a server.
-// Deploy from this folder: npm run deploy
+// Flights site: static files, plus a few lines of Worker code that title shared links.
+// Flights never reach a server. Deploy from this folder: npm run deploy
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "flights-site",
+  "main": "./worker/index.ts",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/shared"] },
   "routes": [{ "pattern": "flights.willmarsh.dev", "custom_domain": true }],
   "workers_dev": false
 }
