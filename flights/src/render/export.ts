@@ -13,6 +13,21 @@ function surface(shape: Shape): Surface {
   return { ctx: canvas.getContext('2d', { alpha: false })!, w, h, scale: 1 };
 }
 
+/**
+ * Lets the page draw between frames, so the progress screen keeps moving. Hidden pages never paint and
+ * have slow timers, so there it only steps aside for a moment.
+ */
+const nextPaint = () => new Promise<void>((done) => {
+  if (!document.hidden) {
+    requestAnimationFrame(() => done());
+    setTimeout(done, 16);
+    return;
+  }
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); done(); };
+  port2.postMessage(0);
+});
+
 /** False where the browser cannot encode video, so that the page can offer the pictures instead. */
 export async function canMakeVideo(shape: Shape): Promise<boolean> {
   return !!(await pickCodec(shape));
@@ -43,7 +58,7 @@ export async function makeVideo(recap: Recap, shape: Shape, onProgress: (fractio
       recap.draw(s, i / FPS);
       await source.add(i / FPS, 1 / FPS);
       onProgress((i + 1) / frames);
-      if (i % 5 === 0) await new Promise((r) => setTimeout(r));
+      if (i % 2 === 0) await nextPaint();
     }
     await output.finalize();
   } catch (error) {

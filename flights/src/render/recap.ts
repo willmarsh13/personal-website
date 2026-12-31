@@ -2,7 +2,7 @@ import { shortCity } from '../lib/airports';
 import { formatDay } from '../lib/dates';
 import { formatCount, formatDistance, formatAround, formatLaps, plural, unitName, type Leg, type Stats } from '../lib/stats';
 import type { Units } from '../lib/types';
-import { airportVec, angle, clamp, ease, fit, lerp, mixCamera, settle, slerp, toLonLat, toVec, unit, type Camera, type Vec } from './geo';
+import { airportVec, angle, clamp, ease, fit, fitMost, lerp, mixCamera, settle, slerp, toLonLat, toVec, unit, type Camera, type Vec } from './geo';
 import { drawGlass, type Rect } from './glass';
 import { COLORS, drawGlobe, drawPath, drawPlane, drawStops, FONT, routeKey, uniqueRoutes, type Route, type Stop, type Surface, type View } from './globe';
 
@@ -99,7 +99,7 @@ export class Recap {
       }
     }
     this.stops = [...stops.values()];
-    this.everything = fit(this.stops.map((s) => s.v), half, 8);
+    this.everything = fitMost(this.stops, half, 8);
     const l = stats.longest;
     const a = airportVec(l.from), b = airportVec(l.to);
     this.longest = { look: slerp(a, b, 0.5), radius: fit([a, slerp(a, b, 0.5), b], half, 6).radius };
@@ -182,7 +182,7 @@ export class Recap {
     const following: Camera = { look: unit([look[0] / total, look[1] / total, look[2] / total]), radius: half * Math.exp(zoom / zoomTotal) };
 
     const [aLon, aLat] = toLonLat(this.everything.look);
-    const drift = (t - this.routesEnd - 6) * (this.everything.wide ? 4 : 0.4);
+    const drift = (t - this.routesEnd - 6) * 0.4;
     const overall: Camera = { look: toVec(aLon + drift, aLat), radius: this.everything.radius * (1 + (t - this.routesEnd) * 0.002) };
 
     let camera = mixCamera(opening, following, ease((t - 0.35) / 1));
@@ -202,11 +202,14 @@ export class Recap {
     const clear = beside ? h : panel.bottom - height * appear;
     // As the panel grows the globe shrinks a little, stays below the title and tucks behind the glass.
     const { half, top } = globe;
-    const shrink = beside ? 1 : clamp(((clear - top) / (2 * half)) * 1.4, 0.74, 1);
-    const radius = o.camera.radius * shrink;
+    const room = beside ? 1 : clamp((clear - top) / (2 * half), 0.5, 1);
+    const radius = Math.max(o.camera.radius * room, Math.min(o.camera.radius, half * clamp(room * 1.4, 0.74, 1)));
     const round = clamp((1.6 * half - o.camera.radius) / (0.5 * half));
     const y = beside ? h / 2 : lerp((top + clear) / 2, Math.max(top + radius, (top + clear) / 2), round);
-    const view: View = { look: o.camera.look, radius, x: globe.x, y };
+    // The panel hides the bottom of a whole globe, so tip it until what matters sits in the part still showing.
+    const [lon, lat] = toLonLat(o.camera.look);
+    const tip = beside ? 0 : Math.asin(clamp((y - (top + clear) / 2) / radius, 0, 0.7)) * (180 / Math.PI);
+    const view: View = { look: toVec(lon, Math.max(-80, lat - tip)), radius, x: globe.x, y };
 
     drawGlobe(s, view);
     this.drawRoutes(s, view, o.t, o.spotlight);

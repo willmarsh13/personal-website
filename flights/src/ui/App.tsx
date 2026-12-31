@@ -6,16 +6,16 @@ import { flightsFor, mergeFlights, yearsIn } from '../lib/flights';
 import { importFiles, importText } from '../lib/import';
 import { sampleFlights } from '../lib/sample';
 import { readShared } from '../lib/share';
-import { SHARE_PATH, shareTitle } from '../lib/share-title';
+import { cleanName, SHARE_PATH, shareTitle } from '../lib/share-title';
 import { defaultUnits, getStats, plural } from '../lib/stats';
-import type { Draft, Flight, ImportResult, Units } from '../lib/types';
+import type { Draft, Flight, ImportResult } from '../lib/types';
 import { AddFiles, AskAssistant, ChooseAssistant, ChooseSource, isFileSource, PasteAnswer, TypeFlights, Welcome, type AddProps } from './AddScreens';
-import { Backdrop } from './Backdrop';
 import { Glass } from './Glass';
-import { RecapScreen } from './RecapScreen';
+import { RECAP_STEPS, RecapScreen, type Settings } from './RecapScreen';
 import { ReviewScreen } from './ReviewScreen';
 import { Link, navigate, useAddress } from './router';
 import { SharedScreen } from './SharedScreen';
+import { Sky } from './Sky';
 
 const today = new Date();
 /** In the first half of a year, people are looking back at the one before. */
@@ -42,7 +42,6 @@ export function App() {
   const asked = Number(new URLSearchParams(search).get('year'));
   const [firstYear] = useState(() => { const y = yearsIn(flights); return !y.length || y.includes(RECAP_YEAR) ? RECAP_YEAR : y[0]; });
   const year = Number.isInteger(asked) && asked >= 1950 && asked <= today.getFullYear() + 1 ? asked : firstYear;
-  const [units, setUnits] = useState<Units>(defaultUnits);
   const [busy, setBusy] = useState<{ label: string; fraction: number }>();
   const [notice, setNotice] = useState<{ text: string; problems: string[] }>();
   const [dragging, setDragging] = useState(false);
@@ -54,17 +53,32 @@ export function App() {
     try { sessionStorage.setItem(STORE, JSON.stringify(flights)); } catch { /* Private windows can refuse storage. */ }
   }, [flights]);
 
-  /** Every page of the visitor's own recap carries its year. */
-  const to = useCallback((next: string, y = year) => `${next}?year=${y}`, [year]);
+  const settings = useMemo((): Settings => {
+    const q = new URLSearchParams(search);
+    const units = q.get('units'), shape = q.get('shape');
+    return { name: cleanName(q.get('name')), units: units === 'mi' || units === 'km' ? units : defaultUnits(), shape: shape === 'square' || shape === 'wide' ? shape : 'vertical' };
+  }, [search]);
+  /** Every page of the visitor's own recap carries its year and the choices made so far. */
+  const to = useCallback((next: string, y = year, change: Partial<Settings> = {}) => {
+    const q = new URLSearchParams({ year: String(y) });
+    const now = new URLSearchParams(search);
+    for (const key of ['name', 'units', 'shape'] as const) {
+      const value = change[key] ?? now.get(key);
+      if (value) q.set(key, value);
+    }
+    return `${next}?${q}`;
+  }, [year, search]);
   const setYear = (y: number) => navigate(to(page, y), true);
 
   const shared = useMemo(() => (page === SHARE_PATH ? readShared(search, hash) : undefined), [page, search, hash]);
-  const isExample = page === '/example';
+  const [, first, second = '', id = '', last = ''] = page.split('/');
+  const isExample = first === 'example';
+  const isOwn = first === 'recap' || isExample;
   const source = useMemo(() => shared?.flights ?? (isExample ? mergeFlights([], sampleFlights(year)).flights : flights), [shared, isExample, year, flights]);
   const stats = useMemo(() => (ready ? getStats(flightsFor(source, shared?.year ?? year)) : undefined), [ready, source, shared, year]);
-  const isRecap = page === '/recap' || isExample || (page === SHARE_PATH && !!shared);
+  const isRecap = (isOwn && RECAP_STEPS.includes(second) && !id) || (page === SHARE_PATH && !!shared);
 
-  const [, , step = '', id = '', last = ''] = page.split('/');
+  const step = second;
   const assistant = step === 'ai' ? ASSISTANTS.find((a) => a.id === id) : undefined;
   const known = page === '/' || page === '/add' || page === '/add/ai' || page === '/add/type' || page === '/flights' || isRecap || page === SHARE_PATH
     || (page.startsWith('/add/') && ((isFileSource(step) && !id) || (!!assistant && (!last || page === `/add/ai/${id}/answer`))));
@@ -73,7 +87,7 @@ export function App() {
   useEffect(() => {
     if (!known) navigate('/', true);
     else if (page === '/flights' && !flights.length && !startAdding) navigate(to('/add'), true);
-    else if (page === '/recap' && ready && !stats) navigate(to(flights.length ? '/flights' : '/add'), true);
+    else if (first === 'recap' && ready && !stats) navigate(to(flights.length ? '/flights' : '/add'), true);
   }, [known, page, flights.length, startAdding, ready, stats, to]);
 
   // Moving between pages: back to the top, a new title, and the heading read out by screen readers.
@@ -171,12 +185,13 @@ export function App() {
     return <Welcome {...add} />;
   };
 
+  const recapTo = useCallback((next: string, change?: Partial<Settings>) => to(`/${first}${next && `/${next}`}`, year, change), [to, first, year]);
   const recap = isRecap && stats && (shared ? <SharedScreen shared={shared} stats={stats} />
-    : <RecapScreen key={page} stats={stats} year={year} units={units} onUnits={setUnits} sample={isExample} onBack={() => navigate(to(isExample ? '/add' : '/flights'))} />);
+    : <RecapScreen key={first} stats={stats} year={year} settings={settings} step={second} sample={isExample} to={recapTo} editUrl={to(isExample ? '/add' : '/flights')} />);
 
   return (
     <>
-      <Backdrop flights={ready && !isRecap ? flights : NONE} year={year} still={isRecap} />
+      <Sky still={isRecap} />
       <main ref={content} className={isRecap ? 'recap-page' : page === '/flights' ? 'review' : 'add'}>
         {recap || (!isRecap && (
           <Glass className="panel">

@@ -55,4 +55,28 @@ export function fit(points: Vec[], half: number, zoom: number): Camera & { wide:
   return { look, wide, radius: clamp((half * 0.86) / Math.sin(Math.min(spread + 0.02, Math.PI / 2)), half, half * zoom) };
 }
 
+/**
+ * Where most of the flying happened. A few far-off trips should not drag the view into an ocean, so this
+ * frames the airports around the busiest area that make up most of the visits, and lets the rest run off the edge.
+ */
+export function fitMost(stops: { v: Vec; weight: number }[], half: number, zoom: number, share = 0.6): Camera & { wide: boolean } {
+  let centre = unit(stops.reduce<Vec>((s, p) => [s[0] + p.v[0] * p.weight, s[1] + p.v[1] * p.weight, s[2] + p.v[2] * p.weight], [0, 0, 0]));
+  // The weighted median, which unlike an average is not pulled along by outliers.
+  for (let i = 0; i < 40; i++) {
+    let next: Vec = [0, 0, 0];
+    for (const p of stops) {
+      const w = p.weight / Math.max(angle(centre, p.v), 0.02);
+      next = [next[0] + p.v[0] * w, next[1] + p.v[1] * w, next[2] + p.v[2] * w];
+    }
+    centre = unit(next);
+  }
+  const near = [...stops].sort((a, b) => angle(centre, a.v) - angle(centre, b.v));
+  const total = stops.reduce((s, p) => s + p.weight, 0);
+  let sum = 0, reach = 0;
+  for (const p of near) { if (sum >= total * share) break; sum += p.weight; reach = angle(centre, p.v); }
+  const core = near.filter((p) => angle(centre, p.v) <= reach * 1.15 + 0.04);
+  // With trips left out, stay far enough back for the globe to give them some context.
+  return fit(core.map((p) => p.v), half, core.length === stops.length ? zoom : Math.min(zoom, 1.8));
+}
+
 export const airportVec = (a: Airport) => toVec(a.lon, a.lat);

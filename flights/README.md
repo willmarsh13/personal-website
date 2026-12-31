@@ -11,6 +11,7 @@ Turns a year of flights into a short video or a set of pictures. Everything happ
 | `src/render/globe.ts`, `glass.ts`, `export.ts` | Map, glass effect, MP4 and PNG export |
 | `src/lib/assistants.ts` | AI assistants and which ones open with the question filled in |
 | `src/lib/share.ts`, `worker/index.ts` | Shared links and their preview titles |
+| `src/ui/Sky.tsx`, `Board.tsx` | The cloud background, and the departures board shown while a video is made |
 | `src/ui/` | The pages. `App.tsx` maps addresses to them |
 | `dev/frames.html` | Contact sheet of video frames for design checks. Not part of the build |
 

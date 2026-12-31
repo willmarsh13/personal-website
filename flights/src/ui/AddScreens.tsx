@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ASSISTANTS, type Assistant } from '../lib/assistants';
 import { assistantPrompt } from '../lib/prompt';
 import { useCopy } from './copy';
+import { Back, Options } from './Options';
 import { Link } from './router';
 
 export interface AddProps {
@@ -15,20 +16,6 @@ export interface AddProps {
   onFiles: (files: File[]) => void;
   onText: (text: string, fromAssistant: boolean) => void;
   onManual: () => void;
-}
-
-const Back = ({ to }: { to: string }) => <p className="back"><Link to={to}>Back</Link></p>;
-
-function Options({ items }: { items: { to: string; title: string; detail?: string; preferred?: boolean }[] }) {
-  return (
-    <ul className="options">
-      {items.map((o) => (
-        <li key={o.to}><Link to={o.to} className={o.preferred ? 'preferred' : undefined}>
-          <span><strong>{o.title}</strong>{o.detail && <small>{o.detail}</small>}</span>
-        </Link></li>
-      ))}
-    </ul>
-  );
 }
 
 export function Welcome({ to, hasFlights }: Pick<AddProps, 'to' | 'hasFlights'>) {
