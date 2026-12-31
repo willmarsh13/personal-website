@@ -1,0 +1,79 @@
+import { SHAPES, DURATION, type Recap, type Shape } from './recap';
+import type { Surface } from './globe';
+
+const FPS = 30;
+
+function surface(shape: Shape): Surface {
+  const { w, h } = SHAPES[shape];
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  return { ctx: canvas.getContext('2d', { alpha: false })!, w, h, scale: 1 };
+}
+
+/** False where the browser cannot encode video, so that the page can offer the pictures instead. */
+export async function canMakeVideo(shape: Shape): Promise<boolean> {
+  return !!(await pickCodec(shape));
+}
+
+async function pickCodec(shape: Shape) {
+  if (typeof VideoEncoder === 'undefined') return undefined;
+  const { getFirstEncodableVideoCodec } = await import('mediabunny');
+  const { w, h } = SHAPES[shape];
+  // H.264 first: it is the one every phone and social app accepts.
+  return (await getFirstEncodableVideoCodec(['avc', 'hevc', 'vp9', 'av1'], { width: w, height: h })) ?? undefined;
+}
+
+export async function makeVideo(recap: Recap, shape: Shape, onProgress: (fraction: number) => void, signal: AbortSignal): Promise<Blob> {
+  const codec = await pickCodec(shape);
+  if (!codec) throw new Error('unsupported');
+  const { BufferTarget, CanvasSource, Mp4OutputFormat, Output } = await import('mediabunny');
+  const s = surface(shape);
+  const target = new BufferTarget();
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+  const source = new CanvasSource(s.ctx.canvas, { codec, bitrate: 12_000_000, keyFrameInterval: 2 });
+  output.addVideoTrack(source, { frameRate: FPS });
+  await output.start();
+  const frames = DURATION * FPS;
+  try {
+    for (let i = 0; i < frames; i++) {
+      signal.throwIfAborted();
+      recap.draw(s, i / FPS);
+      await source.add(i / FPS, 1 / FPS);
+      onProgress((i + 1) / frames);
+      if (i % 5 === 0) await new Promise((r) => setTimeout(r));
+    }
+    await output.finalize();
+  } catch (error) {
+    await output.cancel().catch(() => {});
+    throw error;
+  }
+  return new Blob([target.buffer!], { type: 'video/mp4' });
+}
+
+export async function makePictures(recap: Recap, shape: Shape, prefix: string): Promise<File[]> {
+  const s = surface(shape);
+  const files: File[] = [];
+  for (const [i, still] of recap.stills.entries()) {
+    recap.drawStill(s, still.id);
+    const blob = await new Promise<Blob | null>((r) => s.ctx.canvas.toBlob(r, 'image/png'));
+    if (!blob) throw new Error('Could not save the pictures');
+    files.push(new File([blob], `${prefix}-${i + 1}-${still.id}.png`, { type: 'image/png' }));
+  }
+  return files;
+}
+
+export async function zip(files: File[]): Promise<Blob> {
+  const { zipSync } = await import('fflate');
+  const entries = await Promise.all(files.map(async (f) => [f.name, new Uint8Array(await f.arrayBuffer())] as const));
+  return new Blob([zipSync(Object.fromEntries(entries), { level: 0 }) as BlobPart], { type: 'application/zip' });
+}
+
+export function save(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

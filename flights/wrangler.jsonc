@@ -1,0 +1,10 @@
+// Flights site: static files only, no Worker code, so nothing a visitor adds can reach a server.
+// Deploy from this folder: npm run deploy
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "flights-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "routes": [{ "pattern": "flights.willmarsh.dev", "custom_domain": true }],
+  "workers_dev": false
+}
