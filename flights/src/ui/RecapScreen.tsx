@@ -13,6 +13,8 @@ interface Props { stats: Stats; year: number; units: Units; sample: boolean; onU
 type Job = { kind: 'video'; fraction: number } | { kind: 'pictures' };
 
 const touch = () => matchMedia('(pointer: coarse)').matches;
+/** Apple's share sheet is the way into Photos. Elsewhere a plain download already lands in the gallery. */
+const sheetFirst = () => touch() && !/Android/i.test(navigator.userAgent);
 const canShare = (files: File[]) => !!navigator.canShare?.({ files });
 
 export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Props) {
@@ -20,6 +22,7 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
   const [name, setName] = useState('');
   const [job, setJob] = useState<Job>();
   const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
   const [video, setVideo] = useState<File>();
   const [pictures, setPictures] = useState<{ file: File; url: string; label: string }[]>([]);
   const [videoOk, setVideoOk] = useState(true);
@@ -33,22 +36,26 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
   useEffect(() => {
     setVideo(undefined);
     setPictures([]);
+    setSaved('');
+    setError('');
     return () => abort.current?.abort();
   }, [recap]);
   useEffect(() => () => pictures.forEach((p) => URL.revokeObjectURL(p.url)), [pictures]);
   useEffect(() => { void canMakeVideo(shape).then(setVideoOk); }, [shape]);
 
+  const saveVideo = (file: File) => { save(file, file.name); setSaved('Video saved to your downloads.'); };
+
   const downloadVideo = async () => {
     setError('');
-    if (video) return save(video, video.name);
+    if (video) return saveVideo(video);
     const control = (abort.current = new AbortController());
     setJob({ kind: 'video', fraction: 0 });
     try {
       const blob = await makeVideo(recap, shape, (fraction) => setJob({ kind: 'video', fraction }), control.signal);
       const file = new File([blob], `${prefix}.mp4`, { type: 'video/mp4' });
       setVideo(file);
-      // Phones need a fresh tap to open the share sheet, which is how a video gets into Photos.
-      if (!(touch() && canShare([file]))) save(file, file.name);
+      // The share sheet needs a fresh tap, so iPhones get a button for it instead.
+      if (!(sheetFirst() && canShare([file]))) saveVideo(file);
     } catch {
       if (!control.signal.aborted) setError('This browser could not make the video. The pictures will still work.');
     } finally {
@@ -67,14 +74,24 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
     setJob({ kind: 'pictures' });
     try {
       const files = (await loadPictures()).map((p) => p.file);
-      if (!(touch() && canShare(files))) save(await zip(files), `${prefix}.zip`);
+      if (!(sheetFirst() && canShare(files))) save(await zip(files), `${prefix}.zip`);
     } catch {
       setError('The pictures could not be saved. Try again.');
     } finally {
       setJob(undefined);
     }
   };
-  const share = (files: File[]) => navigator.share({ files }).catch(() => {});
+  /** Browsers can say yes to canShare and still refuse, so a refusal ends in a download rather than nothing. */
+  const share = async (files: File[]) => {
+    setError('');
+    try {
+      await navigator.share({ files });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      if (files.length === 1) save(files[0], files[0].name); else save(await zip(files), `${prefix}.zip`);
+      setSaved('Sharing didn’t work in this browser, so it was saved to your downloads instead.');
+    }
+  };
 
   return (
     <div className="recap">
@@ -106,9 +123,13 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
             </div>
           ) : (
             <>
-              {videoOk && (video && canShare([video]) && touch()
-                ? <button className="primary" onClick={() => share([video])}>Save or share video</button>
-                : <button className="primary" disabled={!!job} onClick={downloadVideo}>Download video</button>)}
+              {videoOk && (video && touch() && canShare([video]) ? (
+                <>
+                  <button className="primary" onClick={() => share([video])}>{sheetFirst() ? 'Save or share video' : 'Share video'}</button>
+                  <button onClick={() => saveVideo(video)}>{sheetFirst() ? 'Download as a file' : 'Download again'}</button>
+                </>
+              ) : <button className="primary" disabled={!!job} onClick={downloadVideo}>Download video</button>)}
+              {saved && <p className="note" role="status">{saved}</p>}
               {!sample && <ShareLink flights={flights} year={year} units={units} shape={shape} name={name} onName={setName} />}
               {pictures.length > 0 && touch() && canShare(pictures.map((p) => p.file))
                 ? <button onClick={() => share(pictures.map((p) => p.file))}>Save or share pictures</button>
@@ -121,7 +142,7 @@ export function RecapScreen({ stats, year, units, sample, onUnits, onBack }: Pro
         {pictures.length > 0 && (
           <ul className="thumbs">
             {pictures.map((p) => (
-              <li key={p.url}><button onClick={() => (touch() && canShare([p.file]) ? share([p.file]) : save(p.file, p.file.name))} aria-label={`Save picture: ${p.label}`} title={p.label}>
+              <li key={p.url}><button onClick={() => (sheetFirst() && canShare([p.file]) ? share([p.file]) : save(p.file, p.file.name))} aria-label={`Save picture: ${p.label}`} title={p.label}>
                 <img src={p.url} alt="" /></button></li>
             ))}
           </ul>

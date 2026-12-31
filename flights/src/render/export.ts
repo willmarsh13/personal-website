@@ -2,6 +2,8 @@ import { SHAPES, type Recap, type Shape } from './recap';
 import type { Surface } from './globe';
 
 const FPS = 30;
+/** Long videos use a lower bitrate to stay near this size. Android refuses to share very large files. */
+const TARGET_BYTES = 30_000_000, MAX_BITRATE = 8_000_000;
 
 function surface(shape: Shape): Surface {
   const { w, h } = SHAPES[shape];
@@ -31,7 +33,7 @@ export async function makeVideo(recap: Recap, shape: Shape, onProgress: (fractio
   const s = surface(shape);
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target });
-  const source = new CanvasSource(s.ctx.canvas, { codec, bitrate: 8_000_000, keyFrameInterval: 2 });
+  const source = new CanvasSource(s.ctx.canvas, { codec, bitrate: Math.round(Math.min(MAX_BITRATE, (TARGET_BYTES * 8) / recap.duration)), keyFrameInterval: 2 });
   output.addVideoTrack(source, { frameRate: FPS });
   await output.start();
   const frames = recap.duration * FPS;
@@ -75,5 +77,5 @@ export function save(blob: Blob, name: string) {
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  setTimeout(() => URL.revokeObjectURL(url), 300_000);
 }
